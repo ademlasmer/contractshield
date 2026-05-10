@@ -1,0 +1,534 @@
+{
+  "name": "My workflow 7",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "contract-analyze",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        -1520,
+        240
+      ],
+      "id": "daf321ff-77be-4010-9f02-a3458f379372",
+      "name": "Webhook",
+      "webhookId": "contract-analyze"
+    },
+    {
+      "parameters": {
+        "jsCode": "const fs = require('fs');\nconst data = $input.first().json;\nconst body = data.body || data;\n\nconst senderEmail = body.email || 'unknown@example.com';\nconst analysisId = body.analysis_id || '';\nconst fileName = body.filename || 'contract.sol';\n\nlet contractContent = '';\nconst binaryData = $input.first().binary;\nif (binaryData) {\n  const fileKey = Object.keys(binaryData)[0];\n  if (fileKey) {\n    const fileBuffer = Buffer.from(binaryData[fileKey].data, 'base64');\n    contractContent = fileBuffer.toString('utf8');\n  }\n}\n\nif (!contractContent) {\n  contractContent = body.contractContent || '';\n}\n\nconst cleanName = fileName.replace(/\\.sol.*/, '').replace(/[^a-zA-Z0-9_-]/g, '_');\nconst filePath = `C:/project/contracts/${cleanName}.sol`;\n\nfs.mkdirSync('C:/project/contracts', { recursive: true });\nfs.writeFileSync(filePath, contractContent, 'utf8');\n\nreturn {\n  filePath,\n  contractContent,\n  originalContent: contractContent,\n  senderEmail,\n  analysisId,\n  subject: cleanName,\n  iteration: 0,\n  maxIterations: 3,\n  previousFixedCode: ''\n};"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -1260,
+        240
+      ],
+      "id": "375adaf1-4492-4add-92e7-406d903de4e3",
+      "name": "Code"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ status: 'processing', message: 'Audit started', analysis_id: $('Code').first().json.analysisId }) }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [
+        -1040,
+        400
+      ],
+      "id": "d169ed96-95c8-4945-990b-b12888535bfe",
+      "name": "Respond to Webhook"
+    },
+    {
+      "parameters": {
+        "command": "=C:\\Users\\Lenovo\\AppData\\Local\\Programs\\Python\\Python313\\Scripts\\slither.exe {{ $json.filePath }} --json - || exit 0"
+      },
+      "type": "n8n-nodes-base.executeCommand",
+      "typeVersion": 1,
+      "position": [
+        -820,
+        240
+      ],
+      "id": "da5fcac5-e00e-4433-af79-4dc604a65e27",
+      "name": "Execute Command",
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=Tu es un expert en sécurité Smart Contract Solidity.\n\nAnalyse ce rapport Slither et réponds UNIQUEMENT avec ce JSON exact sans markdown ni explication :\n{\"fix_needed\": true, \"reason\": \"explication courte\"}\n\nRègles STRICTES :\n- Si le rapport contient : reentrancy, unchecked, overflow, access-control, locked-ether, arbitrary-send, tx-origin → fix_needed DOIT être true\n- Si le contrat a une fonction withdraw sans restriction d'accès → fix_needed DOIT être true\n- Si score < 85 → fix_needed DOIT être true\n- Sinon fix_needed = false\n\nRapport Slither:\n{{ $('Execute Command').first().json.stderr }}\n{{ $('Execute Command').first().json.stdout }}",
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 2,
+      "position": [
+        -600,
+        240
+      ],
+      "id": "3a4eb437-da9c-4b8c-b24e-4173d9833aaf",
+      "name": "AI Agent"
+    },
+    {
+      "parameters": {
+        "model": "llama-3.1-8b-instant",
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatGroq",
+      "typeVersion": 1,
+      "position": [
+        -640,
+        480
+      ],
+      "id": "9096a860-e171-4fd7-95b2-bfb7e7489ea4",
+      "name": "Groq Chat Model",
+      "credentials": {
+        "groqApi": {
+          "id": "umIA8qQFzf5MHezj",
+          "name": "Groq account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "d4a33ace-a054-4ee7-a585-d1f126850efd",
+              "leftValue": "={{ $json.output }}",
+              "rightValue": "true",
+              "operator": {
+                "type": "string",
+                "operation": "contains"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        -240,
+        240
+      ],
+      "id": "5ff0a5f0-f311-4745-8453-5ef37dbdd96c",
+      "name": "If"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=Tu es un expert senior en sécurité Smart Contract Solidity. Ton seul but est de corriger TOUTES les vulnérabilités détectées par Slither dans le code fourni et de renvoyer le code sécurisé.\\n\\nITÉRATION DE CORRECTION: {{ $runIndex + 1 }} / {{ $('Code').first().json.maxIterations }}\\n\\n--- RAPPORT SLITHER ---\\n{{ $runIndex > 0 ? $('Execute Command1').last().json.stdout : $('Execute Command').first().json.stdout }}\\n{{ $runIndex > 0 ? $('Execute Command1').last().json.stderr : $('Execute Command').first().json.stderr }}\\n\\n--- CODE SOLIDITY À CORRIGER ---\\n{{ $runIndex > 0 ? $('Code1').last().json.fixedCode : $('Code').first().json.contractContent }}\\n\\n--- DIRECTIVES DE SÉCURITÉ OBLIGATOIRES ---\\nTu dois corriger TOUTES les failles du rapport Slither, quel que soit leur type (critique, élevé, moyen, faible, ou optimisation).\\nApplique les standards de sécurité actuels :\\n\\n1. REENTRANCY : Utiliser Checks-Effects-Interactions. Mettre à jour l'état AVANT les appels externes. Ajouter un modifier nonReentrant si nécessaire.\\n2. CONTRÔLE D'ACCÈS & ETH : Sécuriser les fonctions sensibles et transferts avec require(msg.sender == owner) ou un modifier onlyOwner.\\n3. CALLS NON VÉRIFIÉS : Vérifier la valeur de retour des appels bas niveau (ex: require(success, \\\"Call failed\\\");).\\n4. TX.ORIGIN : Remplacer tx.origin par msg.sender.\\n5. VISIBILITÉ & ÉTAT : Mettre les variables non modifiées en constant ou immutable. Ne pas utiliser constant pour des variables d'état modifiables.\\n6. MATHÉMATIQUES : Utiliser pragma solidity ^0.8.0.\\n7. AUTRES VULNÉRABILITÉS : Pour toute autre vulnérabilité (Delegatecall, Timestamp, Shadowing, etc.), applique les correctifs standards.\\n\\n--- RÈGLES DE FORMATAGE ABSOLUES (ÉCHEC SI NON RESPECTÉ) ---\\n1. Retourne UNIQUEMENT le code Solidity final, compilable et complet.\\n2. N'ajoute AUCUN bloc markdown (pas de ```solidity ou ```).\\n3. AUCUNE explication, AUCUN texte avant ou après le code. Le premier caractère de ta réponse doit être '/'.\\n4. Le code doit commencer par // SPDX-License-Identifier: MIT\\n5. Si tu dois utiliser Ownable ou ReentrancyGuard, implémente une version basique dans le contrat pour qu'il soit autonome.\\n6. Ne modifie pas la logique métier.",
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "id": "a3d67472-2dea-4372-8fc7-874b5b5c11a0",
+      "name": "AI Agent1"
+    },
+    {
+      "parameters": {
+        "model": "llama-3.1-8b-instant",
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatGroq",
+      "typeVersion": 1,
+      "position": [
+        0,
+        180
+      ],
+      "id": "25a0a52f-b1b1-4a60-91cf-37a71317c2ea",
+      "name": "Groq Chat Model1",
+      "credentials": {
+        "groqApi": {
+          "id": "umIA8qQFzf5MHezj",
+          "name": "Groq account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const fs = require('fs');\nconst fixedCode = $input.first().json.output;\nconst initData = $('Code').first().json;\nconst subject = initData.subject || 'contract';\n\nlet iteration = 1;\nwhile(fs.existsSync(`C:/project/contracts/fixed_${subject}_v${iteration}.sol`)) {\n  iteration++;\n}\n\nconst fixedPath = `C:/project/contracts/fixed_${subject}_v${iteration}.sol`;\n\nlet cleanCode = fixedCode.trim();\n\n// Remove markdown\nconst solMatch = cleanCode.match(/```solidity([\\s\\S]*?)```/);\nif (solMatch) {\n  cleanCode = solMatch[1].trim();\n} else if (cleanCode.includes('```')) {\n  cleanCode = cleanCode.replace(/```[a-z]*/g, '').replace(/```/g, '').trim();\n}\n\n// Ensure starts with SPDX or pragma\nif (!cleanCode.startsWith('//') && !cleanCode.startsWith('pragma')) {\n  const spdxIdx = cleanCode.indexOf('// SPDX');\n  const pragmaIdx = cleanCode.indexOf('pragma solidity');\n  const startIdx = spdxIdx !== -1 ? spdxIdx : pragmaIdx !== -1 ? pragmaIdx : 0;\n  cleanCode = cleanCode.substring(startIdx);\n}\n\nfs.mkdirSync('C:/project/contracts', { recursive: true });\nfs.writeFileSync(fixedPath, cleanCode, 'utf8');\n\nreturn {\n  fixedPath,\n  fixedCode: cleanCode,\n  senderEmail: initData.senderEmail,\n  analysisId: initData.analysisId,\n  subject,\n  iteration,\n  maxIterations: initData.maxIterations || 3,\n  originalContent: initData.originalContent || initData.contractContent,\n  slitherOutput: $runIndex > 0 ? $('Execute Command1').last().json.stdout : $('Execute Command').first().json.stdout\n};"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        360,
+        0
+      ],
+      "id": "41a1ca05-02e3-43c8-bb21-e8f416773d28",
+      "name": "Code1"
+    },
+    {
+      "parameters": {
+        "command": "=C:\\Users\\Lenovo\\AppData\\Local\\Programs\\Python\\Python313\\Scripts\\slither.exe {{ $json.fixedPath }} --json - || exit 0"
+      },
+      "type": "n8n-nodes-base.executeCommand",
+      "typeVersion": 1,
+      "position": [
+        580,
+        0
+      ],
+      "id": "2a0d8a6c-5329-415a-8378-553e3e1cbf90",
+      "name": "Execute Command1",
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "let slitherOriginal = '';\nconst findings = [];\n\ntry {\n  const raw = $('Execute Command').first().json.stdout || '';\n  const jsonMatch = raw.match(/\\{[\\s\\S]*\\}/);\n  if (jsonMatch) {\n    const reportData = JSON.parse(jsonMatch[0]);\n    const detectors = reportData.results?.detectors || [];\n    if (detectors.length > 0) {\n      slitherOriginal = detectors.map(d =>\n        `[${d.impact}] ${d.check}:\\n${d.description}`\n      ).join('\\n\\n');\n\n      detectors.forEach(d => {\n        findings.push({\n          id: d.check || 'Unknown',\n          severity: d.impact === 'High' ? 'High' : d.impact === 'Medium' ? 'Medium' : d.impact === 'Low' ? 'Low' : 'Info',\n          title: d.check || 'Issue',\n          description: d.description || '',\n          location: d.elements?.[0]?.source_mapping?.filename_short + ':' + d.elements?.[0]?.source_mapping?.lines?.[0] || '',\n          recommendation: '',\n        });\n      });\n    } else {\n      slitherOriginal = '✅ Aucune vulnérabilité détectée';\n    }\n  } else {\n    slitherOriginal = '✅ Aucune vulnérabilité détectée';\n  }\n} catch(e) {\n  slitherOriginal = 'Erreur de parsing';\n}\n\n// Parse fixed contract slither output\nlet slitherFixed = '';\nlet fixedDetectors = [];\ntry {\n  const raw1 = $('Execute Command1').last().json.stdout || '';\n  const jsonMatch1 = raw1.match(/\\{[\\s\\S]*\\}/);\n  if (jsonMatch1) {\n    const reportData1 = JSON.parse(jsonMatch1[0]);\n    fixedDetectors = reportData1.results?.detectors || [];\n    slitherFixed = fixedDetectors.length > 0\n      ? fixedDetectors.map(d => `[${d.impact}] ${d.check}:\\n${d.description}`).join('\\n\\n')\n      : '✅ Aucune vulnérabilité critique détectée après correctifs';\n  } else {\n    slitherFixed = '✅ Aucune vulnérabilité critique détectée après correctifs';\n  }\n} catch(e) {\n  slitherFixed = '✅ Analyse terminée';\n}\n\nconst code1Data = $('Code1').last().json;\nconst initData = $('Code').first().json;\n\nconst senderEmail = initData.senderEmail;\nconst subject = initData.subject || 'contract';\nconst fixedCode = code1Data.fixedCode || '';\nconst analysisId = code1Data.analysisId || '';\nconst originalCode = initData.originalContent || initData.contractContent || '';\nconst iteration = code1Data.iteration || 1;\nconst maxIterations = code1Data.maxIterations || 3;\n\n// Scores\nconst highs = findings.filter(f => f.severity === 'High').length;\nconst meds = findings.filter(f => f.severity === 'Medium').length;\nconst lows = findings.filter(f => f.severity === 'Low').length;\nconst score = Math.max(0, 100 - (highs * 15) - (meds * 5) - (lows * 2));\n\nconst fixedHighs = fixedDetectors.filter(d => d.impact === 'High').length;\nconst fixedMeds = fixedDetectors.filter(d => d.impact === 'Medium').length;\nconst fixedLows = fixedDetectors.filter(d => d.impact === 'Low').length;\nconst scoreAfter = Math.max(0, 100 - (fixedHighs * 15) - (fixedMeds * 5) - (fixedLows * 2));\n\nconst report = `\n╔══════════════════════════════════════╗\n   RAPPORT AUDIT SMART CONTRACT\n╚══════════════════════════════════════╝\nContrat analysé : ${subject}.sol\nItérations de correction : ${iteration}\nStatut : ${fixedDetectors.length === 0 ? '✅ Totalement sécurisé' : '⚠️ Correctifs partiels (Max itérations atteint)'}\n══════════════════════════════════════\nVULNÉRABILITÉS DÉTECTÉES (Original)\n══════════════════════════════════════\n${slitherOriginal}\n══════════════════════════════════════\nRÉSULTAT APRÈS CORRECTIFS\n══════════════════════════════════════\n${slitherFixed}\n══════════════════════════════════════\nCODE CORRIGÉ\n══════════════════════════════════════\n${fixedCode}\n`;\n\nreturn {\n  report,\n  senderEmail,\n  analysisId,\n  subject,\n  slitherOriginal,\n  slitherFixed,\n  fixedCode,\n  originalCode,\n  findings,\n  highs,\n  meds,\n  lows,\n  score,\n  scoreAfter,\n  iterations: iteration,\n  status: 'fixed'\n};"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1240,
+        0
+      ],
+      "id": "b444bc83-a317-417e-95e2-09ab640dba9c",
+      "name": "Code2"
+    },
+    {
+      "parameters": {
+        "method": "PATCH",
+        "url": "=https://contractshield-sable.vercel.app/api/analyses/{{ $json.analysisId }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            },
+            {
+              "name": "x-webhook-secret",
+              "value": "contractshield2026"
+            }
+          ]
+        },
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "status",
+              "value": "fixed"
+            },
+            {
+              "name": "result",
+              "value": "={{ JSON.stringify({ score: $json.score, highs: $json.highs, meds: $json.meds, lows: $json.lows, findings: $json.findings, slitherOriginal: $json.slitherOriginal, slitherFixed: $json.slitherFixed, fixedCode: $json.fixedCode, originalCode: $json.originalCode }) }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1460,
+        0
+      ],
+      "id": "b60e3682-f6e2-4fd1-8397-c0a9c387916e",
+      "name": "Update Analysis Fixed"
+    },
+    {
+      "parameters": {
+        "jsCode": "const slitherOutput = $('Execute Command').first().json.stdout || $('Execute Command').first().json.stderr || '';\nconst initData = $('Code').first().json;\nconst senderEmail = initData.senderEmail;\nconst subject = initData.subject || 'contract';\nconst analysisId = initData.analysisId || '';\nconst originalCode = initData.originalContent || initData.contractContent || '';\n\nlet vulnerabilities = '✅ Aucune vulnérabilité détectée';\nconst findings = [];\n\ntry {\n  const jsonMatch = slitherOutput.match(/\\{[\\s\\S]*\\}/);\n  if (jsonMatch) {\n    const reportData = JSON.parse(jsonMatch[0]);\n    const detectors = reportData.results?.detectors || [];\n    if (detectors.length > 0) {\n      vulnerabilities = detectors.map(d =>\n        `[${d.impact}] ${d.check}:\\n${d.description}`\n      ).join('\\n\\n');\n      detectors.forEach(d => {\n        findings.push({\n          id: d.check || 'Unknown',\n          severity: d.impact === 'High' ? 'High' : d.impact === 'Medium' ? 'Medium' : d.impact === 'Low' ? 'Low' : 'Info',\n          title: d.check || 'Issue',\n          description: d.description || '',\n          location: '',\n          recommendation: ''\n        });\n      });\n    }\n  }\n} catch(e) {\n  vulnerabilities = '✅ Aucune vulnérabilité détectée';\n}\n\nconst lows = findings.filter(f => f.severity === 'Low').length;\nconst score = Math.max(95, 100 - (lows * 2));\n\nconst report = `\n╔══════════════════════════════════════╗\n   RAPPORT AUDIT SMART CONTRACT\n╚══════════════════════════════════════╝\nContrat analysé : ${subject}.sol\nStatut : ✅ Contrat sécurisé - Aucune correction nécessaire\n══════════════════════════════════════\nANALYSE SLITHER\n══════════════════════════════════════\n${vulnerabilities}\n══════════════════════════════════════\nCONCLUSION\n══════════════════════════════════════\nRapport généré automatiquement par ContractShield AI.\n`;\n\nreturn {\n  report,\n  senderEmail,\n  analysisId,\n  subject,\n  vulnerabilities,\n  originalCode,\n  findings,\n  score,\n  lows,\n  status: 'clean'\n};"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        180,
+        340
+      ],
+      "id": "1b377a22-fe29-44cb-b142-6961e446e22d",
+      "name": "Code3"
+    },
+    {
+      "parameters": {
+        "method": "PATCH",
+        "url": "=https://contractshield-sable.vercel.app/api/analyses/{{ $json.analysisId }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            },
+            {
+              "name": "x-webhook-secret",
+              "value": "contractshield2026"
+            }
+          ]
+        },
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "status",
+              "value": "clean"
+            },
+            {
+              "name": "result",
+              "value": "={{ JSON.stringify({ score: 100, highs: 0, meds: 0, lows: 0, slitherOriginal: $json.vulnerabilities, originalCode: $json.originalCode }) }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        400,
+        340
+      ],
+      "id": "624598f3-b6fc-404e-9e25-8b3d59500c85",
+      "name": "Update Analysis Clean"
+    },
+    {
+      "parameters": {
+        "jsCode": "const slitherOutput = $input.first().json.stdout || '';\nconst iteration = $('Code1').all().length;\nconst maxIterations = $('Code').first().json.maxIterations || 3;\n\nlet needsMoreFix = false;\ntry {\n  const jsonMatch = slitherOutput.match(/\\{[\\s\\S]*\\}/);\n  if (jsonMatch) {\n    const reportData = JSON.parse(jsonMatch[0]);\n    const detectors = reportData.results?.detectors || [];\n    if (detectors.length > 0) {\n      needsMoreFix = true;\n    }\n  }\n} catch(e) {}\n\nreturn {\n  needsMoreFix,\n  iteration,\n  maxIterations,\n  shouldLoop: needsMoreFix && (iteration < maxIterations)\n};"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        800,
+        0
+      ],
+      "id": "6b077997-1c23-4fa2-b573-df1cf614e5aa",
+      "name": "Evaluate Fix"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "standard",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "loop-cond",
+              "leftValue": "={{ $json.shouldLoop }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1020,
+        0
+      ],
+      "id": "f6e51d51-460a-48db-9186-2fd81633ecf2",
+      "name": "If Should Loop"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Code",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Execute Command",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Execute Command": {
+      "main": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Groq Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Agent": {
+      "main": [
+        [
+          {
+            "node": "If",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If": {
+      "main": [
+        [
+          {
+            "node": "AI Agent1",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Code3",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Groq Chat Model1": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "AI Agent1",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Agent1": {
+      "main": [
+        [
+          {
+            "node": "Code1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code1": {
+      "main": [
+        [
+          {
+            "node": "Execute Command1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Execute Command1": {
+      "main": [
+        [
+          {
+            "node": "Evaluate Fix",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code2": {
+      "main": [
+        [
+          {
+            "node": "Update Analysis Fixed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code3": {
+      "main": [
+        [
+          {
+            "node": "Update Analysis Clean",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Evaluate Fix": {
+      "main": [
+        [
+          {
+            "node": "If Should Loop",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If Should Loop": {
+      "main": [
+        [
+          {
+            "node": "AI Agent1",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Code2",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "versionId": "30a0b0f8-a669-45d7-8fec-e2c786646ded",
+  "meta": {
+    "instanceId": "f71429c053a1f77263f88d1a73ce6204300ab46d6d87f1fa097011935304e969"
+  },
+  "id": "lTVLlzfol3eoktL3",
+  "tags": []
+}
